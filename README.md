@@ -43,6 +43,8 @@ Press `⌃` `` ` `` anywhere to slide it in or out. Swipe with two fingers on th
 - **Any day.** Click the date for a month view and pick a day; **Today** brings you back.
 - **Move things fast.** Drag an event to move it (it snaps to 15 minutes). **Drag across empty time** to draw a new event, or double-click a slot, or press **+**.
 - **Edit** an event's name, date and time on its card. If other people are invited, Rail asks first, because they'll get an update.
+- **Invite people.** New events have a **Guests** field: type a name or email and Rail suggests people from your calendar contacts (every connected account). Events you organize get **Invite** on their card to add or remove guests. Guests get the invite from Notion Calendar with a video call link; events without guests stay link-free.
+- **See who's coming.** The card lists every guest with their answer: going, maybe, not going or not answered yet.
 - **Click an event** to read its description and location, RSVP, **Join** the call, or open its meeting page in Notion with **Notes**.
 - **A nudge** 5 minutes before each meeting. The Calendar tab counts down (`12m`, `now`).
 

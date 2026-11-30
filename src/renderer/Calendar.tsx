@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { cal, CalEvent, CalReq, CalSnapshot, useRailState } from './rail';
+import { cal, CalContact, calContacts, CalEvent, CalGuest, CalReq, CalSnapshot, useRailState } from './rail';
 import { Reload } from './icons';
 
 // Calendar space: one day at a time (today unless you pick another from the
@@ -80,6 +80,7 @@ function Today({ snap, busy, error, run }: { snap: CalSnapshot; busy: string; er
   const [now, setNow] = useState(Date.now());
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [inviting, setInviting] = useState(false); // Edit opened from Invite: start in the guest field
   const [note, setNote] = useState('');
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 5000); return () => clearTimeout(t); }, [note]);
   const [picker, setPicker] = useState(false);
@@ -264,7 +265,7 @@ function Today({ snap, busy, error, run }: { snap: CalSnapshot; busy: string; er
                 : isToday ? 'Earlier today' : new Date(focus.start).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
           </div>
           {editing === focus.id ? (
-            <EditForm e={focus} day={dayMs} run={run} onClose={() => setEditing(null)} onMoved={(msg) => { setEditing(null); setNote(msg); }} />
+            <EditForm e={focus} day={dayMs} run={run} invite={inviting} onClose={() => setEditing(null)} onMoved={(msg) => { setEditing(null); setNote(msg); }} />
           ) : (<>
           <div className="cal-title">{focus.title}</div>
           <div className="cal-meta">
@@ -273,6 +274,7 @@ function Today({ snap, busy, error, run }: { snap: CalSnapshot; busy: string; er
             {focus.response === 'needsAction' ? ' · not answered' : focus.response === 'tentative' ? ' · maybe' : ''}
           </div>
           {focus.location && <div className="cal-loc" title={focus.location}>{focus.location}</div>}
+          <Guests guests={focus.guests} />
           {focus.description && <Description key={focus.id} text={focus.description} />}
           {focus.canRsvp && (
             <div className="rsvp">
@@ -294,7 +296,8 @@ function Today({ snap, busy, error, run }: { snap: CalSnapshot; busy: string; er
             <button className="btn small" disabled={busy === 'notes'} title="Open this event's meeting page in Notion" onClick={() => run('notes', { op: 'notes', id: focus.id })}>
               {busy === 'notes' ? 'Opening…' : 'Notes'}
             </button>
-            {focus.canMove && <button className="btn small" title="Change the name, date or time" onClick={() => setEditing(focus.id)}>Edit</button>}
+            {focus.canMove && <button className="btn small" title="Invite people to this event" onClick={() => { setInviting(true); setEditing(focus.id); }}>Invite</button>}
+            {focus.canMove && <button className="btn small" title="Change the name, date, time or guests" onClick={() => { setInviting(false); setEditing(focus.id); }}>Edit</button>}
             {focus.webUrl && <button className="btn small ghost" onClick={() => void cal({ op: 'open', url: focus.webUrl! })}>Notion Cal ↗</button>}
             {selected && <button className="btn small ghost" onClick={() => setSelected(null)}>Close</button>}
           </div>
@@ -474,6 +477,7 @@ function AddForm({ snap, start, end, run, onClose }: { snap: CalSnapshot; start:
   const lengthOf = () => (end && end > start ? Math.round((end - start) / 60000) : 30);
   const [mins, setMins] = useState(lengthOf);
   const [calKey, setCalKey] = useState(preferred?.key ?? '');
+  const [guests, setGuests] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   useEffect(() => { setTime(toInput(start)); setMins(lengthOf()); }, [start, end]); // eslint-disable-line react-hooks/exhaustive-deps
   const lengths = [...new Set([15, 30, 45, 60, 90, 120, mins])].sort((a, b) => a - b);
@@ -484,7 +488,7 @@ function AddForm({ snap, start, end, run, onClose }: { snap: CalSnapshot; start:
     const s = new Date(start); s.setHours(h, m, 0, 0);
     try { localStorage.setItem('rail.cal.lastAdd', calKey); } catch { /* storage unavailable */ }
     setSaving(true);
-    await run('add', { op: 'add', calendar: calKey, title, start: s.getTime(), end: s.getTime() + mins * 60000 });
+    await run('add', { op: 'add', calendar: calKey, title, start: s.getTime(), end: s.getTime() + mins * 60000, guests });
     setSaving(false);
     onClose();
   };
@@ -505,9 +509,11 @@ function AddForm({ snap, start, end, run, onClose }: { snap: CalSnapshot; start:
           </optgroup>
         ))}
       </select>
+      <GuestField value={guests} onChange={setGuests} />
+      {guests.length > 0 && <div className="cal-hint">They’ll get an invite with a video call link.</div>}
       <div className="r end">
         <button type="button" className="btn small ghost" onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn small primary" disabled={saving || !calKey}>{saving ? 'Adding…' : 'Add to calendar'}</button>
+        <button type="submit" className="btn small primary" disabled={saving || !calKey}>{saving ? (guests.length ? 'Inviting…' : 'Adding…') : guests.length ? `Add & Invite ${guests.length}` : 'Add to calendar'}</button>
       </div>
     </form>
   );
@@ -556,8 +562,10 @@ const toDate = (ms: number) => { const d = new Date(ms); return `${d.getFullYear
 const at = (date: string, time: string) => { const [y, mo, d] = date.split('-').map(Number); const [h, mi] = time.split(':').map(Number); return new Date(y, mo - 1, d, h, mi).getTime(); };
 
 // Edit an event's name, date and time from its card.
-function EditForm({ e, day, run, onClose, onMoved }: { e: CalEvent; day: number; run: Run; onClose: () => void; onMoved: (msg: string) => void }) {
+function EditForm({ e, day, run, invite, onClose, onMoved }: { e: CalEvent; day: number; run: Run; invite?: boolean; onClose: () => void; onMoved: (msg: string) => void }) {
   const [title, setTitle] = useState(e.title);
+  const others = e.guests.filter((g) => !g.self).map((g) => g.email);
+  const [guests, setGuests] = useState<string[]>(others);
   const [date, setDate] = useState(toDate(e.start));
   const [from, setFrom] = useState(toInput(e.start));
   const [to, setTo] = useState(toInput(e.end));
@@ -566,15 +574,18 @@ function EditForm({ e, day, run, onClose, onMoved }: { e: CalEvent; day: number;
   const start = date && from ? at(date, from) : NaN;
   let end = date && to ? at(date, to) : NaN;
   if (isFinite(start) && isFinite(end) && end <= start) end += 86400000; // ends after midnight
-  const changed = title.trim() !== e.title || start !== e.start || end !== e.end;
+  const guestsChanged = guests.length !== others.length || guests.some((g) => !others.includes(g));
+  const added = guests.filter((g) => !others.includes(g));
+  const changed = title.trim() !== e.title || start !== e.start || end !== e.end || guestsChanged;
   const valid = !!title.trim() && isFinite(start) && isFinite(end);
 
   const save = async () => {
     if (!valid || !changed) { onClose(); return; }
-    const guests = e.people > 1 && (start !== e.start || end !== e.end) ? '\n\nGuests will be notified.' : '';
-    if (guests && !window.confirm(`Move “${e.title}” to ${new Date(start).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}, ${fmtTime(start)} – ${fmtTime(end)}?${guests}`)) return;
+    const moved = start !== e.start || end !== e.end;
+    const notify = e.people > 1 && moved ? '\n\nGuests will be notified.' : '';
+    if (notify && !window.confirm(`Move “${e.title}” to ${new Date(start).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}, ${fmtTime(start)} – ${fmtTime(end)}?${notify}`)) return;
     setSaving(true);
-    await run('edit', { op: 'edit', id: e.id, title: title.trim(), start, end });
+    await run('edit', { op: 'edit', id: e.id, title: title.trim(), start, end, ...(guestsChanged ? { guests } : {}) });
     setSaving(false);
     const otherDay = toDate(start) !== toDate(day);
     if (otherDay) onMoved(`Moved “${title.trim()}” to ${new Date(start).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}`);
@@ -583,7 +594,7 @@ function EditForm({ e, day, run, onClose, onMoved }: { e: CalEvent; day: number;
 
   return (
     <form className="cal-add cal-edit" onSubmit={(ev) => { ev.preventDefault(); void save(); }} onKeyDown={(ev) => ev.key === 'Escape' && onClose()}>
-      <input autoFocus value={title} onChange={(ev) => setTitle(ev.target.value)} placeholder="Event name" />
+      <input autoFocus={!invite} value={title} onChange={(ev) => setTitle(ev.target.value)} placeholder="Event name" />
       <input type="date" value={date} onChange={(ev) => setDate(ev.target.value)} />
       <div className="r">
         <input type="time" value={from} onChange={(ev) => {
@@ -594,10 +605,129 @@ function EditForm({ e, day, run, onClose, onMoved }: { e: CalEvent; day: number;
         }} />
         <input type="time" value={to} onChange={(ev) => setTo(ev.target.value)} />
       </div>
+      <GuestField value={guests} onChange={setGuests} known={e.guests} autoFocus={invite} />
+      {added.length > 0 && <div className="cal-hint">{added.length === 1 ? 'They’ll' : `${added.length} people will`} get an invite{e.joinUrl ? '' : ' with a video call link'}.</div>}
       <div className="r end">
         <button type="button" className="btn small ghost" onClick={onClose}>Cancel</button>
-        <button type="submit" className="btn small primary" disabled={saving || !valid}>{saving ? 'Saving…' : 'Save'}</button>
+        <button type="submit" className="btn small primary" disabled={saving || !valid}>{saving ? 'Saving…' : added.length ? `Save & Invite ${added.length}` : 'Save'}</button>
       </div>
     </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Guests
+// ---------------------------------------------------------------------------
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const guestInitials = (name: string, email: string) => (name || email).split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+
+// Who's invited, on the event card, with how each person answered.
+function Guests({ guests }: { guests: CalGuest[] }) {
+  const [all, setAll] = useState(false);
+  const list = [...guests].sort((a, b) => Number(b.organizer) - Number(a.organizer));
+  if (list.length < 2) return null;
+  const going = list.filter((g) => g.response === 'accepted').length;
+  const shown = all ? list : list.slice(0, 4);
+  return (
+    <div className="cal-guests">
+      <div className="cal-guests-h">{list.length} guests{going ? ` · ${going} yes` : ''}</div>
+      {shown.map((g) => (
+        <div key={g.email} className="cal-guest" title={g.email}>
+          <span className="av">{guestInitials(g.name, g.email)}<i className={`rs ${g.response ?? 'needsAction'}`} /></span>
+          <span className="nm">{g.self ? 'You' : g.name || g.email}</span>
+          <span className="st">{g.organizer ? 'Organizer' : g.response === 'accepted' ? 'Going' : g.response === 'declined' ? 'Not going' : g.response === 'tentative' ? 'Maybe' : 'Invited'}{g.optional ? ' · optional' : ''}</span>
+        </div>
+      ))}
+      {list.length > 4 && <button type="button" className="linkbtn blue cal-more" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length}`}</button>}
+    </div>
+  );
+}
+
+// Type a name or an email; Rail suggests people from your calendar contacts.
+// Enter, comma or Tab adds what's typed; Backspace on an empty field removes the last.
+function GuestField({ value, onChange, known = [], autoFocus }: { value: string[]; onChange: (v: string[]) => void; known?: CalGuest[]; autoFocus?: boolean }) {
+  const [text, setText] = useState('');
+  const [hits, setHits] = useState<CalContact[]>([]);
+  const [sel, setSel] = useState(0);
+  const [names, setNames] = useState<Record<string, string>>(() => Object.fromEntries(known.map((g) => [g.email, g.name])));
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const q = text.trim();
+    if (q.length < 2) { setHits([]); return; }
+    let live = true;
+    const t = setTimeout(() => {
+      void calContacts(q).then((r) => { if (live) { setHits(r.filter((c) => !value.includes(c.email))); setSel(0); } });
+    }, 220);
+    return () => { live = false; clearTimeout(t); };
+  }, [text, value]);
+
+  const add = (email: string, name = '') => {
+    const e = email.trim().toLowerCase();
+    if (!EMAIL.test(e)) return false;
+    if (!value.includes(e)) onChange([...value, e]);
+    if (name) setNames((n) => ({ ...n, [e]: name }));
+    setText('');
+    setHits([]);
+    input.current?.focus();
+    return true;
+  };
+
+  const onKey = (ev: React.KeyboardEvent<HTMLInputElement>) => {
+    if (ev.key === 'ArrowDown' && hits.length) { ev.preventDefault(); setSel((sel + 1) % hits.length); return; }
+    if (ev.key === 'ArrowUp' && hits.length) { ev.preventDefault(); setSel((sel - 1 + hits.length) % hits.length); return; }
+    if (ev.key === 'Enter' || ev.key === ',' || (ev.key === 'Tab' && text.trim())) {
+      const hit = hits[sel];
+      const typed = text.trim().replace(/,$/, '');
+      if (hit || EMAIL.test(typed)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (hit) add(hit.email, hit.name); else add(typed);
+      } else if (ev.key !== 'Tab' && typed) ev.preventDefault(); // not a full address yet: don't submit the form
+      return;
+    }
+    if (ev.key === 'Backspace' && !text && value.length) onChange(value.slice(0, -1));
+    if (ev.key === 'Escape' && (text || hits.length)) { ev.stopPropagation(); setText(''); setHits([]); }
+  };
+
+  return (
+    <div className="cal-guestfield">
+      <div className="gf-box" onClick={() => input.current?.focus()}>
+        <svg className="gf-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0M18 8v6M15 11h6" /></svg>
+        {value.map((e) => (
+          <span key={e} className="gf-chip" title={e}>
+            {names[e] || e}
+            <button type="button" aria-label={`Remove ${names[e] || e}`} onClick={(ev) => { ev.stopPropagation(); onChange(value.filter((x) => x !== e)); }}>×</button>
+          </span>
+        ))}
+        <input
+          ref={input}
+          autoFocus={autoFocus}
+          value={text}
+          placeholder={value.length ? 'Add another' : 'Invite people: name or email'}
+          onChange={(ev) => { const v = ev.target.value; if (/[,;\s]$/.test(v) && EMAIL.test(v.trim().replace(/[,;]$/, ''))) add(v.trim().replace(/[,;]$/, '')); else setText(v); }}
+          onKeyDown={onKey}
+          onBlur={() => { if (EMAIL.test(text.trim())) add(text.trim()); }}
+          onPaste={(ev) => {
+            const found = ev.clipboardData.getData('text').match(/[^\s<>,;"']+@[^\s<>,;"']+\.[^\s<>,;"']+/g);
+            if (found && found.length > 1) { ev.preventDefault(); onChange([...new Set([...value, ...found.map((x) => x.toLowerCase())])]); }
+          }}
+          spellCheck={false}
+          autoComplete="off"
+        />
+      </div>
+      {hits.length > 0 && (
+        <div className="gf-menu" role="listbox">
+          {hits.map((c, i) => (
+            <button type="button" key={c.email} role="option" aria-selected={i === sel} className={i === sel ? 'on' : ''}
+              onMouseDown={(ev) => { ev.preventDefault(); add(c.email, c.name); }} onMouseEnter={() => setSel(i)}>
+              <span className="av">{guestInitials(c.name, c.email)}</span>
+              <span className="tx"><b>{c.name || c.email}</b>{c.name && <small>{c.email}</small>}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

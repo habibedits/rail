@@ -220,6 +220,15 @@ export interface CalInfo {
   work: boolean; // the account Notion Calendar marks as work
 }
 
+export interface CalGuest {
+  email: string;
+  name: string; // empty when the calendar doesn't know it
+  response: 'accepted' | 'tentative' | 'needsAction' | 'declined' | null;
+  self: boolean;
+  organizer: boolean;
+  optional: boolean;
+}
+
 export interface CalEvent {
   id: string;
   title: string;
@@ -231,6 +240,7 @@ export interface CalEvent {
   joinUrl: string | null;
   webUrl: string | null;
   people: number;
+  guests: CalGuest[]; // everyone invited, you included
   response: 'accepted' | 'tentative' | 'needsAction' | 'declined' | null;
   canMove: boolean; // the user can change its time
   recurring: boolean;
@@ -316,6 +326,14 @@ export async function dayEvents(dayStart: number): Promise<{ events: CalEvent[];
           joinUrl: e.conferencingUrl || (MEETING_LINK.exec(e.location ?? '')?.[0] ?? MEETING_LINK.exec(e.description ?? '')?.[0] ?? null),
           webUrl: e.webUrl ?? null,
           people: (e.attendees ?? []).length,
+          guests: (e.attendees ?? []).filter((a: any) => typeof a?.email === 'string' && !a.isResource).map((a: any) => ({
+            email: String(a.email).toLowerCase(),
+            name: String(a.displayName ?? a.name ?? '').trim(),
+            response: (a.responseStatus ?? null) as CalGuest['response'],
+            self: !!a.isSelf,
+            organizer: !!a.isOrganizer || (!!a.isSelf && !!e.organizer?.isSelf),
+            optional: !!a.isOptional,
+          })),
           response: (e.responseStatus ?? self?.responseStatus ?? null) as CalEvent['response'],
           canMove: !allDay && !c.isReadOnly && (e.organizer ? !!e.organizer.isSelf : true),
           recurring: !!e.isRecurring,
@@ -353,11 +371,15 @@ export async function moveEvent(id: string, title: string, start: number, end: n
   });
 }
 
-// Edit from the event card: a new title and/or a new date and time.
-export async function editEvent(id: string, oldTitle: string, change: { title?: string; start?: number; end?: number }) {
+// Edit from the event card: a new title, a new date and time, and/or a new
+// guest list (the whole list: Notion replaces it). Inviting people to an event
+// that has no call yet adds one, the same as Notion Calendar does.
+export async function editEvent(id: string, oldTitle: string, change: { title?: string; start?: number; end?: number; guests?: { email: string; optional?: boolean }[]; addCall?: boolean }) {
   const update: Record<string, unknown> = {};
   if (change.title) update.summary = change.title;
   if (change.start !== undefined && change.end !== undefined) update.period = period(change.start, change.end);
+  if (change.guests) update.attendees = change.guests.map((g) => ({ email: g.email, ...(g.optional ? { isOptional: true } : {}) }));
+  if (change.addCall) update.addConferencing = true;
   if (!Object.keys(update).length) return;
   await callTool('notion-calendar-update-events', {
     timeZone: zone(),
@@ -372,12 +394,52 @@ export async function rsvp(id: string, title: string, responseStatus: 'accepted'
   });
 }
 
-export async function addEvent(calendarKey: string, title: string, start: number, end: number) {
+// A new event. With guests, Notion invites them and adds a video call link;
+// without, it's just a block on your calendar.
+export async function addEvent(calendarKey: string, title: string, start: number, end: number, guests: string[] = []) {
   const [accountId, calendarId] = calendarKey.split('|');
   await callTool('notion-calendar-create-events', {
     timeZone: zone(),
-    events: [{ summary: title, calendar: { accountId, calendarId }, period: period(start, end), disableConferencing: true }],
+    events: [{
+      summary: title, calendar: { accountId, calendarId }, period: period(start, end),
+      ...(guests.length ? { attendees: guests.map((email) => ({ email })) } : { disableConferencing: true }),
+    }],
   });
+}
+
+export interface CalContact { email: string; name: string }
+
+// People to invite: names and addresses from every connected calendar account.
+export async function contacts(query: string): Promise<CalContact[]> {
+  const q = query.trim();
+  if (q.length < 2) return [];
+  const r = await callTool('notion-calendar-list-contacts', { queries: [q] }) as any;
+  const out = new Map<string, CalContact>();
+  const put = (email: unknown, name: unknown) => {
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+    const key = email.toLowerCase();
+    const n = String(name ?? '').trim();
+    if (!out.has(key) || (!out.get(key)!.name && n)) out.set(key, { email: key, name: n });
+  };
+  // { accounts: [{ email (yours), contacts: [{ email, displayName }] }] }: only the contacts.
+  const accounts = Array.isArray(r?.accounts) ? r.accounts : null;
+  if (accounts) {
+    for (const a of accounts) for (const c of Array.isArray(a?.contacts) ? a.contacts : []) put(c?.email, c?.displayName ?? c?.name);
+  } else {
+    // Another shape: collect objects with an email, skipping ones that look like accounts.
+    const walk = (v: unknown, depth: number) => {
+      if (depth > 6 || !v || typeof v !== 'object') return;
+      if (Array.isArray(v)) { v.forEach((x) => walk(x, depth + 1)); return; }
+      const o = v as Record<string, unknown>;
+      if (!('accountId' in o) && !('providerName' in o)) put(o.email, o.displayName ?? o.name);
+      for (const x of Object.values(o)) walk(x, depth + 1);
+    };
+    walk(r, 0);
+  }
+  // Your own addresses are never suggested.
+  const mine = new Set<string>((accounts ?? []).map((a: any) => String(a?.email ?? "").toLowerCase()));
+  for (const m of mine) out.delete(m);
+  return [...out.values()].slice(0, 8);
 }
 
 // The event's Notion meeting note: Notion returns the existing one, or makes

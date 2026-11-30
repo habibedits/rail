@@ -38,13 +38,21 @@ const calendars: CalInfo[] = [
 const ev = (id: string, title: string, s: number, e: number, cal: string, extra: Partial<CalEvent> = {}): CalEvent => ({
   id, title, start: s, end: e, allDay: false, calendar: cal, account: cal.startsWith('w') ? 'maya@northwind.studio' : 'maya.chen@example.com',
   joinUrl: null, webUrl: 'https://calendar.notion.so', people: 1, response: 'accepted', canMove: true, recurring: false, canRsvp: false,
-  description: '', location: '', ...extra,
+  description: '', location: '', guests: [], ...extra,
 });
+const guest = (email: string, name: string, response: CalEvent['guests'][number]['response'], o: { self?: boolean; organizer?: boolean } = {}) =>
+  ({ email, name, response, self: !!o.self, organizer: !!o.organizer, optional: false });
 
 const events: CalEvent[] = [
   ev('1', 'Studio standup', at(9, 0), at(9, 15), 'w|team', { people: 6, recurring: true }),
   ev('2', 'Design review: onboarding v2', at(10, 30), at(11, 15), 'w|primary', {
     people: 4, joinUrl: 'https://meet.example.com/abc',
+    guests: [
+      guest('maya@northwind.studio', 'Maya Chen', 'accepted', { self: true, organizer: true }),
+      guest('theo@northwind.studio', 'Theo Alvarez', 'accepted'),
+      guest('priya@northwind.studio', 'Priya Natarajan', 'tentative'),
+      guest('lena@northwind.studio', 'Lena Fischer', 'declined'),
+    ],
     description: 'Walk through the new first-run flow before Friday’s handoff.\n• Empty states for Projects and Inbox\n• Copy pass on the welcome checklist\nFigma: https://figma.com/file/onboarding-v2',
   }),
   ev('3', 'Lunch with Priya', at(12, 0), at(13, 0), 'p|primary', { location: 'Little Fern Café' }),
@@ -212,6 +220,11 @@ const state = {
   send: () => {},
   onState: (cb: (s: unknown) => void) => { setTimeout(() => cb(state), 0); return () => {}; },
   cal: (req: { op: string; day?: number }) => {
+    if (req.op === 'contacts') return ok([
+      { email: 'dana@brightline.co', name: 'Dana Whitfield' },
+      { email: 'daniel.osei@paperkite.co', name: 'Daniel Osei' },
+      { email: 'dani@example.com', name: '' },
+    ]);
     // &day=N shows the day N days from today (the month picker's job in the app)
     const pick = req.op === 'day' ? new Date(req.day!).setHours(0, 0, 0, 0) : day.getTime() + Number(params.get('day') ?? 0) * 86400000;
     const shift = pick - day.getTime();

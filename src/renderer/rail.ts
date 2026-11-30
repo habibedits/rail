@@ -118,6 +118,22 @@ export async function ff<T = any>(req: FFReq): Promise<T> {
 
 // ---- Calendar ---------------------------------------------------------------
 
+export interface CalGuest {
+  email: string;
+  name: string;
+  response: 'accepted' | 'tentative' | 'needsAction' | 'declined' | null;
+  self: boolean;
+  organizer: boolean;
+  optional: boolean;
+}
+export interface CalContact { email: string; name: string }
+
+/** People to invite, from your calendar accounts' contacts. */
+export async function calContacts(q: string): Promise<CalContact[]> {
+  const res = await window.rail.cal({ op: 'contacts', q });
+  return res.ok ? (res.data as CalContact[]) : [];
+}
+
 export interface CalEvent {
   id: string;
   title: string;
@@ -129,6 +145,7 @@ export interface CalEvent {
   joinUrl: string | null;
   webUrl: string | null;
   people: number;
+  guests: CalGuest[];
   response: 'accepted' | 'tentative' | 'needsAction' | 'declined' | null;
   canMove: boolean;
   recurring: boolean;
@@ -165,8 +182,9 @@ export type CalReq =
   | { op: 'toggle'; key: string }
   | { op: 'open'; url: string }
   | { op: 'move'; id: string; title: string; start: number; end: number }
-  | { op: 'edit'; id: string; title: string; start: number; end: number }
-  | { op: 'add'; calendar: string; title: string; start: number; end: number }
+  | { op: 'edit'; id: string; title: string; start: number; end: number; guests?: string[] }
+  | { op: 'add'; calendar: string; title: string; start: number; end: number; guests?: string[] }
+  | { op: 'contacts'; q: string }
   | { op: 'notes'; id: string }
   | { op: 'rsvp'; id: string; title: string; response: 'accepted' | 'declined' | 'tentative' };
 

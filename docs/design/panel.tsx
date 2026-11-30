@@ -162,6 +162,17 @@ function Body() {
       el?.click();
     }, delay);
     if (SPACE === 'calendar' && q.get('edit')) click('.cal-focus .btn', 'Edit', 600);
+    // &invite=1 opens Invite on the event card and types a name, so suggestions show
+    if (SPACE === 'calendar' && q.get('invite')) {
+      click('.cal-focus .btn', 'Invite', 600);
+      setTimeout(() => {
+        const input = document.querySelector<HTMLInputElement>('.gf-box input');
+        if (!input) return;
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        set.call(input, 'dan');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }, 1000);
+    }
     if (SPACE === 'calendar' && q.get('month')) click('.cal-daybtn', undefined, 600);
     // &sweep=1 drags out 1:00–2:30 PM on the grid (and holds); &sweep=2 lets go, opening the add form
     if (SPACE === 'calendar' && q.get('sweep')) setTimeout(() => {

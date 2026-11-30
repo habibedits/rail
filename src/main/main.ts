@@ -1162,8 +1162,9 @@ type CalReq =
   | { op: 'toggle'; key: string }
   | { op: 'open'; url: string }
   | { op: 'move'; id: string; title: string; start: number; end: number }
-  | { op: 'edit'; id: string; title: string; start: number; end: number }
-  | { op: 'add'; calendar: string; title: string; start: number; end: number }
+  | { op: 'edit'; id: string; title: string; start: number; end: number; guests?: string[] }
+  | { op: 'add'; calendar: string; title: string; start: number; end: number; guests?: string[] }
+  | { op: 'contacts'; q: string }
   | { op: 'notes'; id: string }
   | { op: 'rsvp'; id: string; title: string; response: 'accepted' | 'declined' | 'tentative' };
 
@@ -1199,6 +1200,9 @@ async function openNoteParent() {
   const parent = await wc.executeJavaScript(FIND_NOTE_PARENT).catch(() => null);
   if (typeof parent === 'string' && /^https:\/\/([a-z]+\.)?notion\.(so|com)\//.test(parent)) await wc.loadURL(parent).catch(() => {});
 }
+
+// Guest addresses from the Calendar view: lowercase, valid, no repeats, at most 100.
+const cleanGuests = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x).trim().toLowerCase()).filter((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x) && x.length <= 320))].slice(0, 100) : []);
 
 async function handleCal(req: CalReq): Promise<unknown> {
   switch (req.op) {
@@ -1253,17 +1257,29 @@ async function handleCal(req: CalReq): Promise<unknown> {
       const title = String(req.title ?? '').trim();
       const start = Number(req.start), end = Number(req.end);
       if (!isFinite(start) || !isFinite(end) || end <= start) throw new Error('The end has to be after the start.');
-      const change: { title?: string; start?: number; end?: number } = {};
+      const change: Parameters<typeof ncal.editEvent>[2] = {};
       if (title && title !== e.title) change.title = title;
       if (start !== e.start || end !== e.end) { change.start = start; change.end = end; }
+      if (Array.isArray(req.guests)) {
+        // Keep everyone already invited (and you) as they are; add or drop the rest.
+        const want = new Set(cleanGuests(req.guests));
+        const kept = e.guests.filter((g) => g.self || g.organizer || want.has(g.email));
+        const added = [...want].filter((x) => !e.guests.some((g) => g.email === x));
+        if (added.length || kept.length !== e.guests.length) {
+          change.guests = [...kept.map((g) => ({ email: g.email, optional: g.optional })), ...added.map((email) => ({ email }))];
+          if (added.length && !e.joinUrl) change.addCall = true;
+        }
+      }
       await ncal.editEvent(e.id, e.title, change);
       await refreshCalendar();
       return calSnapshot();
     }
     case 'add':
-      await ncal.addEvent(req.calendar, req.title.trim() || 'New event', req.start, req.end);
+      await ncal.addEvent(req.calendar, req.title.trim() || 'New event', req.start, req.end, cleanGuests(req.guests));
       await refreshCalendar();
       return calSnapshot();
+    case 'contacts':
+      return ncal.contacts(String(req.q ?? '').slice(0, 200));
     case 'notes': {
       showNotionPage(await ncal.meetingNote(req.id));
       await openNoteParent();
