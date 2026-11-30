@@ -130,6 +130,7 @@ function createShellView(name: string) {
   view.setBackgroundColor(CLEAR);
   shellIds.add(view.webContents.id);
   attachKeys(view.webContents);
+  attachContextMenu(view.webContents);
   // A shell page whose first load fails (seen right after reinstalling the app)
   // would stay blank: retry a few times, and reload after a renderer crash.
   let tries = 0;
@@ -162,6 +163,7 @@ function createSiteView(partition: string, url: string, ownHosts: string[], inPa
   view.setBackgroundColor('#ffffff');
   const wc = view.webContents;
   attachKeys(wc);
+  attachContextMenu(wc);
   wireLinks(wc, ownHosts, inPaneHosts);
   wireCrashRecovery(view, url);
   if (DEV_URL) {
@@ -182,6 +184,62 @@ function createSiteView(partition: string, url: string, ownHosts: string[], inPa
   };
   setTimeout(watchdog, 12000);
   return view;
+}
+
+// Right-click: spelling suggestions and Add to Dictionary on a misspelled word
+// (macOS's own spell checker), Cut / Copy / Paste in text fields, and link and
+// image items, like a browser. Sites that draw their own menu keep it.
+function attachContextMenu(wc: WebContents) {
+  wc.on('context-menu', (_e, p) => {
+    const items: Electron.MenuItemConstructorOptions[] = [];
+    const sep = () => { if (items.length && items[items.length - 1].type !== 'separator') items.push({ type: 'separator' }); };
+
+    if (p.misspelledWord) {
+      const guesses = p.dictionarySuggestions.slice(0, 6);
+      if (guesses.length) for (const g of guesses) items.push({ label: g, click: () => wc.replaceMisspelling(g) });
+      else items.push({ label: 'No Guesses Found', enabled: false });
+      sep();
+      items.push({ label: `Learn Spelling “${p.misspelledWord}”`, click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) });
+      sep();
+    }
+
+    if (p.linkURL && /^(https?|mailto):/i.test(p.linkURL)) {
+      items.push({ label: 'Open Link in Browser', click: () => void shell.openExternal(p.linkURL) });
+      items.push({ label: 'Copy Link', click: () => clipboard.writeText(p.linkURL) });
+      sep();
+    }
+
+    if (p.isEditable) {
+      const f = p.editFlags;
+      items.push(
+        { label: 'Undo', role: 'undo', enabled: f.canUndo },
+        { label: 'Redo', role: 'redo', enabled: f.canRedo },
+        { type: 'separator' },
+        { label: 'Cut', role: 'cut', enabled: f.canCut },
+        { label: 'Copy', role: 'copy', enabled: f.canCopy },
+        { label: 'Paste', role: 'paste', enabled: f.canPaste },
+        { label: 'Paste and Match Style', role: 'pasteAndMatchStyle', enabled: f.canPaste },
+        { label: 'Select All', role: 'selectAll', enabled: f.canSelectAll },
+      );
+    } else if (p.selectionText.trim()) {
+      items.push({ label: 'Copy', role: 'copy' });
+      const q = p.selectionText.trim().slice(0, 200);
+      items.push({ label: `Search Google for “${q.length > 30 ? q.slice(0, 30) + '…' : q}”`, click: () => void shell.openExternal(`https://www.google.com/search?q=${encodeURIComponent(q)}`) });
+    }
+
+    if (p.mediaType === 'image' && p.srcURL) {
+      sep();
+      items.push({ label: 'Copy Image', click: () => wc.copyImageAt(p.x, p.y) });
+    }
+
+    if (DEV_URL) {
+      sep();
+      items.push({ label: 'Inspect Element', click: () => wc.inspectElement(p.x, p.y) });
+    }
+
+    while (items.length && items[items.length - 1].type === 'separator') items.pop();
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
+  });
 }
 
 // External links → default browser; same-site new windows → stay in the pane;
