@@ -1186,7 +1186,8 @@ const FIND_NOTE_PARENT = `new Promise((done) => {
     const root = here && document.querySelector('[data-block-id="' + dashed(here) + '"]');
     if (parent && root && /meeting_note|transcription/.test(root.className)) return done(parent);
     const h1 = document.querySelector('.notion-frame h1, .notion-frame [placeholder="New page"], .notion-frame .notion-page-block');
-    const ai = document.querySelector('.notion-frame [class*="notion-meeting_note"], .notion-frame [aria-label^="More transcri"]');
+    const db = '[class*="collection"], .notion-table-view, .notion-board-view, .notion-list-view, .notion-collection-item';
+    const ai = [...document.querySelectorAll('.notion-frame [class*="notion-meeting_note"], .notion-frame [aria-label^="More transcri"]')].find((el) => !el.closest(db) && !el.querySelector(db));
     if (parent && ai && !h1) return done(parent);
     if (h1 && link) return done(parent && norm(link.textContent) === norm(h1.textContent) ? parent : null);
     setTimeout(step, 300);

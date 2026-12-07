@@ -168,15 +168,19 @@ function unfit() {
 // Notion's AI Meeting Notes block (the note taker and transcription card) is
 // not used in Rail: it's hidden at every width. Found by its block type, and,
 // in case Notion renames that, by the transcription button inside it.
+// Never hide a database or anything in one: Notion also names its meetings
+// database (e.g. "My meetings") and its rows "meeting_note…", and those must show.
+const VIEWS = '.notion-table-view, .notion-board-view, .notion-list-view, .notion-gallery-view, .notion-calendar-view, .notion-timeline-view, .notion-collection-item, [class*="collection"]';
+const NOT_DB = `:not(${VIEWS}):not(:is(${VIEWS}) *):not(:has(${VIEWS}))`;
 const NO_AI_NOTES = `
-  [class*="notion-meeting_note"], [class*="notion-transcription"] { display: none !important; }
+  [class*="notion-meeting_note"]${NOT_DB}, [class*="notion-transcription"]${NOT_DB} { display: none !important; }
 `;
 
 function hideAiNotes() {
   document.querySelectorAll<HTMLElement>('[role="button"][aria-label^="More transcri"]:not([data-rail-hidden])').forEach((b) => {
     b.setAttribute('data-rail-hidden', '1');
     const block = b.closest<HTMLElement>('[data-block-id]');
-    if (block && !block.classList.contains('notion-page-block')) block.style.setProperty('display', 'none', 'important');
+    if (block && !block.classList.contains('notion-page-block') && !block.matches(`${VIEWS}, :is(${VIEWS}) *`) && !block.querySelector(VIEWS)) block.style.setProperty('display', 'none', 'important');
   });
 }
 
